@@ -24,13 +24,11 @@ Usage
 """
 from __future__ import annotations
 
-import re
-
 from langchain_core.documents import Document
 from langchain_ollama import ChatOllama
 
 from ..db.repository import ChunkRepository
-from ..prompts import GEOCHEM_RE, SYSTEM_PROMPT
+from ..prompts import SYSTEM_PROMPT
 
 
 # ── internal helpers ─────────────────────────────────────────────────────────
@@ -73,48 +71,14 @@ def answer_question(
     if documents is None:
         documents = repo.list_documents()
 
-    clean_question = re.sub(r"[^\w\s]", " ", question.lower())
-    is_geochem = bool(GEOCHEM_RE.search(question))
-    geochem_terms: list[str] = (
-        ["organic carbon", "vitrinite", "source rock", "maturity", "toc", "vro"]
-        if is_geochem
-        else []
-    )
+    chunks = repo.find_relevant_chunks(question, document=document)
 
-    # Retrieve chunks — scoped to document when provided.
-    toc_chunks = (
-        repo.find_toc_chunks_for_document(document)
-        if document
-        else repo.find_toc_chunks()
-    )
-    geochem_chunks = (
-        repo.find_geochem_chunks_for_document(document)
-        if document
-        else repo.find_geochem_chunks()
-    ) if is_geochem else []
-    relevant_chunks = repo.find_relevant_chunks(
-        clean_question,
-        geochem_terms=geochem_terms,
-        document=document,
-    )
-
-    # Build context string.
-    doc_list = chr(10).join(f"  - {d}" for d in documents)
+    doc_list = "\n".join(f"  - {d}" for d in documents)
     context = (
         f"DOCUMENTS IN KNOWLEDGE BASE:\n{doc_list}\n\n"
-        f"=== TOC CHUNKS (structural table of contents) ===\n\n"
-        f"{_fmt_chunks('T', toc_chunks)}\n\n"
+        f"=== RETRIEVED CHUNKS ===\n\n"
+        f"{_fmt_chunks('C', chunks)}"
     )
-    if is_geochem and geochem_chunks:
-        context += (
-            f"=== GEOCHEMICAL CHUNKS (TOC %, VRo, vitrinite) ===\n\n"
-            f"{_fmt_chunks('G', geochem_chunks)}\n\n"
-        )
-    if relevant_chunks:
-        context += (
-            f"=== RELEVANT CONTENT CHUNKS ===\n\n"
-            f"{_fmt_chunks('C', relevant_chunks)}"
-        )
 
     response = llm.invoke([
         {"role": "system", "content": SYSTEM_PROMPT},
@@ -140,46 +104,14 @@ def stream_answer(
     if documents is None:
         documents = repo.list_documents()
 
-    clean_question = re.sub(r"[^\w\s]", " ", question.lower())
-    is_geochem = bool(GEOCHEM_RE.search(question))
-    geochem_terms: list[str] = (
-        ["organic carbon", "vitrinite", "source rock", "maturity", "toc", "vro"]
-        if is_geochem
-        else []
-    )
+    chunks = repo.find_relevant_chunks(question, document=document)
 
-    toc_chunks = (
-        repo.find_toc_chunks_for_document(document)
-        if document
-        else repo.find_toc_chunks()
-    )
-    geochem_chunks = (
-        repo.find_geochem_chunks_for_document(document)
-        if document
-        else repo.find_geochem_chunks()
-    ) if is_geochem else []
-    relevant_chunks = repo.find_relevant_chunks(
-        clean_question,
-        geochem_terms=geochem_terms,
-        document=document,
-    )
-
-    doc_list = chr(10).join(f"  - {d}" for d in documents)
+    doc_list = "\n".join(f"  - {d}" for d in documents)
     context = (
         f"DOCUMENTS IN KNOWLEDGE BASE:\n{doc_list}\n\n"
-        f"=== TOC CHUNKS (structural table of contents) ===\n\n"
-        f"{_fmt_chunks('T', toc_chunks)}\n\n"
+        f"=== RETRIEVED CHUNKS ===\n\n"
+        f"{_fmt_chunks('C', chunks)}"
     )
-    if is_geochem and geochem_chunks:
-        context += (
-            f"=== GEOCHEMICAL CHUNKS (TOC %, VRo, vitrinite) ===\n\n"
-            f"{_fmt_chunks('G', geochem_chunks)}\n\n"
-        )
-    if relevant_chunks:
-        context += (
-            f"=== RELEVANT CONTENT CHUNKS ===\n\n"
-            f"{_fmt_chunks('C', relevant_chunks)}"
-        )
 
     for chunk in llm.stream([
         {"role": "system", "content": SYSTEM_PROMPT},

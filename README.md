@@ -70,7 +70,7 @@ uv sync
 
 ```bash
 ollama pull nomic-embed-text   # embeddings
-ollama pull llama3:8b          # chat (or any model you prefer)
+ollama pull {model}         # chat (or any model you prefer)
 ```
 
 ### 5. Drop PDFs and ingest

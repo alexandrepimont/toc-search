@@ -41,7 +41,7 @@ NEO4J_USER = os.environ["NEO4J_USER"]
 NEO4J_PASSWORD = os.environ["NEO4J_PASSWORD"]
 
 EMBEDDING_MODEL = "nomic-embed-text"
-CHAT_MODEL = "llama3:8b"         # change to any model you have pulled in Ollama
+CHAT_MODEL = "gemma4:e4b"         # change to any model you have pulled in Ollama
 OLLAMA_BASE_URL = "http://localhost:11434"
 
 TOP_K_VECTOR = 10
@@ -65,8 +65,7 @@ _GEOCHEM_RE = re.compile(
 SYSTEM_PROMPT = """\
 You are a geological document analyst with access to ingested PDF articles stored in a \
 knowledge base. You answer questions about Total Organic Carbon (TOC values), Vitrinite \
-reflectance (VRo/Vro), structural Table of Contents (section headings), and geological \
-formations found in those articles.
+reflectance (VRo/Vro) for geological formations found in those articles.
 
 ════════════════════════════════════════
 DOMAIN KNOWLEDGE — use this when interpreting geochemical data
@@ -117,13 +116,6 @@ Rules:
 - Always include the source document path and page number for every finding.
 - If information is not present in the chunks, say so explicitly.
 
-For structural Table of Contents questions, output per document:
-  Document: <filename>
-  ─────────────────────────────
-  1. <Section Title>
-     1.1 <Subsection>
-  2. <Section Title>
-  ─────────────────────────────
 
 For geochemical data questions (TOC %, VRo, vitrinite reflectance), output per finding:
   Formation: <geological formation name>
@@ -191,8 +183,9 @@ def find_toc_chunks(graph: Neo4jGraph, vector_store: Neo4jVector) -> list:
     kw_rows = graph.query(
         """
         MATCH (c:Chunk)
-        WHERE toLower(c.text) CONTAINS 'table of contents'
-           OR toLower(c.text) CONTAINS 'contents'
+        WHERE toLower(c.text) CONTAINS 'toc'
+           OR toLower(c.text) CONTAINS 'vro'
+           OR toLower(c.text) CONTAINS 'vitrinite'
         RETURN c.text AS text,
                c.document AS document,
                c.page AS page
@@ -201,7 +194,7 @@ def find_toc_chunks(graph: Neo4jGraph, vector_store: Neo4jVector) -> list:
     chunks.extend(_make_doc(r) for r in kw_rows)
 
     vec_chunks = vector_store.similarity_search(
-        "table of contents list of sections chapters headings page numbers", k=TOP_K_VECTOR
+        "total organic carbon TOC percent vitrinite reflectance VRo maturity source rock geochemistry", k=TOP_K_VECTOR
     )
     chunks.extend(vec_chunks)
 
@@ -287,7 +280,7 @@ def answer_question(
 
     context = (
         f"DOCUMENTS IN KNOWLEDGE BASE:\n{chr(10).join(f'  - {d}' for d in documents)}\n\n"
-        f"=== TOC CHUNKS (structural table of contents) ===\n\n{_fmt('T', toc_chunks)}\n\n"
+        f"=== TOC CHUNKS ===\n\n{_fmt('T', toc_chunks)}\n\n"
     )
 
     # Include geochemical chunks when the question is about TOC % / VRo / vitrinite

@@ -78,15 +78,15 @@ class ChunkRepository:
         kw_rows = self._client.graph.query(
             """
             MATCH (c:Chunk)
-            WHERE toLower(c.text) CONTAINS 'table of contents'
-               OR toLower(c.text) CONTAINS 'contents'
+            WHERE toLower(c.text) CONTAINS 'toc'
+               OR toLower(c.text) CONTAINS 'total organic carbon'
             RETURN c.text AS text, c.document AS document, c.page AS page
             """
         )
         chunks: list[Document] = [make_doc(r) for r in kw_rows]
 
         vec_chunks = self._client.vector_store.similarity_search(
-            "table of contents list of sections chapters headings page numbers",
+            "toc list of sections chapters headings page numbers",
             k=top_k,
         )
         chunks.extend(vec_chunks)
@@ -102,8 +102,8 @@ class ChunkRepository:
             MATCH (c:Chunk)
             WHERE c.document = $doc
               AND (
-                toLower(c.text) CONTAINS 'table of contents'
-                OR toLower(c.text) CONTAINS 'contents'
+                toLower(c.text) CONTAINS 'toc'
+                OR toLower(c.text) CONTAINS 'total organic carbon'
                 OR c.text =~ '(?s).*\\d+[\\.]\\d*\\s+\\w.*'
               )
             RETURN c.text AS text, c.document AS document, c.page AS page
@@ -198,35 +198,12 @@ class ChunkRepository:
 
     def find_relevant_chunks(
         self,
-        question_lower: str,
-        geochem_terms: list[str] | None = None,
+        question: str,
         document: str | None = None,
-        limit: int = 30,
     ) -> list[Document]:
-        """
-        Find chunks relevant to *question_lower*, optionally scoped to one
-        *document* and boosted by *geochem_terms*.
-        """
-        doc_filter = "c.document = $doc AND " if document else ""
-        rows = self._client.graph.query(
-            f"""
-            MATCH (c:Chunk)
-            WHERE {doc_filter}(
-                any(word IN split($q, ' ')
-                    WHERE size(word) > 2
-                      AND toLower(c.text) CONTAINS word)
-                OR any(term IN $terms
-                    WHERE toLower(c.text) CONTAINS term)
-            )
-            RETURN c.text AS text, c.document AS document, c.page AS page
-            ORDER BY c.document, toInteger(c.page)
-            LIMIT $limit
-            """,
-            params={
-                "doc": document,
-                "q": question_lower,
-                "terms": geochem_terms or [],
-                "limit": limit,
-            },
-        )
-        return [make_doc(r) for r in rows]
+        """Find chunks most relevant to *question* using vector similarity search."""
+        top_k = self._client._settings.top_k_vector
+        chunks = self._client.vector_store.similarity_search(question, k=top_k)
+        if document:
+            chunks = [c for c in chunks if c.metadata.get("document") == document]
+        return chunks
