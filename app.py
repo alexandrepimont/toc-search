@@ -15,8 +15,6 @@ from toc_search import (
     ChunkRepository,
     Neo4jClient,
     Settings,
-    answer_question,
-    ingest_directory,
     ingest_pdf,
     stream_answer,
 )
@@ -50,11 +48,6 @@ def _get_documents() -> list[str]:
 def _get_geochem_chunks(document: str):
     _, repo, _ = _load_resources()
     return repo.find_geochem_chunks_for_document(document)
-
-
-def _answer_for_document(question: str, document: str) -> str:
-    settings, repo, llm = _load_resources()
-    return answer_question(question, repo, llm, document=document)
 
 
 def _stream_for_document(question: str, document: str):

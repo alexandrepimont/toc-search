@@ -23,8 +23,7 @@ Quick-start
 from .config import Settings
 from .db.client import Neo4jClient
 from .db.repository import ChunkRepository
-from .ingestion.pipeline import ingest_directory, ingest_pdf, load_and_split
-from .prompts import GEOCHEM_RE, TOC_LINE, deduplicate, make_doc
+from .ingestion.pipeline import ingest_directory, ingest_pdf
 from .search.engine import answer_question, stream_answer
 
 __all__ = [
@@ -34,15 +33,9 @@ __all__ = [
     "Neo4jClient",
     "ChunkRepository",
     # Ingestion
-    "load_and_split",
     "ingest_pdf",
     "ingest_directory",
     # Search / QA
     "answer_question",
     "stream_answer",
-    # Shared utilities
-    "make_doc",
-    "deduplicate",
-    "TOC_LINE",
-    "GEOCHEM_RE",
 ]
