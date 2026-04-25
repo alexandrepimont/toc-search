@@ -1,7 +1,7 @@
 [project]
 name = "toc-search"
-version = "0.0.1"
-description = "Chatbot to fetch TOC content from articles"
+version = "0.1.0"
+description = "Geological PDF knowledge-base: ingest, search, and chat over TOC / geochemical data stored in Neo4j."
 readme = "README.md"
 requires-python = "==3.12.*"
 
@@ -18,6 +18,11 @@ dependencies = [
   "truststore>=0.10.4",
 ]
 
+[project.scripts]
+# Ingest PDFs into Neo4j
+toc-ingest = "toc_search.cli.ingest:main"
+# Interactive REPL / single-question chat
+toc-chat   = "toc_search.cli.chat:main"
 
 [project.optional-dependencies]
 dev = [
@@ -27,3 +32,4 @@ dev = [
     "pytest",
     "ty",
 ]
+

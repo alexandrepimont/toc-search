@@ -1,8 +1,22 @@
 """
-toc_search.py - Interactive chat to query TOC and geological formations from ingested PDFs.
+toc_search.py — backward-compatibility shim.
 
-Usage:
-    # Interactive REPL (no arguments)
+This file is superseded by the toc_search/ package. Python's import system
+will prefer the package directory over this file, so this module is only
+executed when run directly:
+
+    uv run toc_search.py
+    uv run toc_search.py "What is the TOC of the Akimeugah Formation?"
+
+For the proper entry points see:
+    uv run -m toc_search.cli.chat
+    toc-chat    (after pip install -e .)
+"""
+from toc_search.cli.chat import main
+
+if __name__ == "__main__":
+    main()
+
     uv run toc_search.py
     > What TOC can I find in this article?
     > Which sections cover the Akimeugah Basin?

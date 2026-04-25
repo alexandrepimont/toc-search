@@ -4,9 +4,16 @@ from pathlib import Path
 from langchain_community.document_loaders import PyMuPDFLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
-from document_processor import CHUNK_SIZE, CHUNK_OVERLAP
+from toc_search.config import Settings
 
 ASSETS_DIR = Path(__file__).parent / "assets"
+_settings = Settings(
+    neo4j_uri="bolt://localhost:7687",
+    neo4j_user="neo4j",
+    neo4j_password="password",
+)
+CHUNK_SIZE = _settings.chunk_size
+CHUNK_OVERLAP = _settings.chunk_overlap
 
 
 def test_load_pdf():

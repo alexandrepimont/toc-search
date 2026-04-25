@@ -1,163 +1,59 @@
 """
-app.py - Streamlit UI for querying geological PDF articles stored in Neo4j.
+app.py — Streamlit UI for querying geological PDF articles stored in Neo4j.
 
 Usage:
     uv run streamlit run app.py
 """
 
-import os
-import re
+from pathlib import Path
 
-from document_processor import ASSETS_DIR, add_to_neo4j, get_ingested_documents, load_and_split
 import streamlit as st
 from dotenv import load_dotenv
-from langchain_neo4j import Neo4jGraph, Neo4jVector
-from langchain_ollama import ChatOllama, OllamaEmbeddings
+from langchain_ollama import ChatOllama
 
 from toc_search import (
-    CHAT_MODEL,
-    EMBEDDING_MODEL,
-    OLLAMA_BASE_URL,
-    SYSTEM_PROMPT,
-    _GEOCHEM_RE,
-    _deduplicate,
-    _make_doc,
+    ChunkRepository,
+    Neo4jClient,
+    Settings,
     answer_question,
-    find_geochem_chunks,
-    find_toc_chunks,
-    list_documents,
+    ingest_directory,
+    ingest_pdf,
 )
 
 load_dotenv()
-
-NEO4J_URI = os.environ["NEO4J_URI"]
-NEO4J_USER = os.environ["NEO4J_USER"]
-NEO4J_PASSWORD = os.environ["NEO4J_PASSWORD"]
-
 
 # ---------------------------------------------------------------------------
 # Cached resources — initialised once per Streamlit session
 # ---------------------------------------------------------------------------
 
-@st.cache_resource(show_spinner="Connecting to Neo4j & Ollama...")
-def load_resources():
-    graph = Neo4jGraph(url=NEO4J_URI, username=NEO4J_USER, password=NEO4J_PASSWORD)
-    embeddings = OllamaEmbeddings(model=EMBEDDING_MODEL, base_url=OLLAMA_BASE_URL)
-    vector_store = Neo4jVector.from_existing_index(
-        embeddings,
-        url=NEO4J_URI,
-        username=NEO4J_USER,
-        password=NEO4J_PASSWORD,
-        index_name="chunk_embeddings",
-        node_label="Chunk",
-        text_node_property="text",
-        embedding_node_property="embedding",
+@st.cache_resource(show_spinner="Connecting to Neo4j & Ollama…")
+def _load_resources():
+    settings = Settings.from_env()
+    client = Neo4jClient(settings)
+    repo = ChunkRepository(client)
+    llm = ChatOllama(
+        model=settings.chat_model,
+        base_url=settings.ollama_base_url,
+        temperature=0,
     )
-    llm = ChatOllama(model=CHAT_MODEL, base_url=OLLAMA_BASE_URL, temperature=0)
-    return graph, vector_store, llm
+    return settings, repo, llm
 
 
-@st.cache_data(show_spinner="Loading documents...")
-def load_documents():
-    graph, _, _ = load_resources()
-    return list_documents(graph)
+@st.cache_data(show_spinner="Loading documents…")
+def _get_documents() -> list[str]:
+    _, repo, _ = _load_resources()
+    return repo.list_documents()
 
 
-@st.cache_data(show_spinner="Indexing geochemical chunks...", ttl=300)
-def load_geochem_chunks_for(document: str):
-    graph, _, _ = load_resources()
-    rows = graph.query(
-        """
-        MATCH (c:Chunk)
-        WHERE c.document = $doc
-          AND (
-            toLower(c.text) CONTAINS 'total organic carbon'
-            OR toLower(c.text) CONTAINS 'organic carbon'
-            OR toLower(c.text) CONTAINS 'vitrinite'
-            OR toLower(c.text) CONTAINS 'reflectance'
-            OR toLower(c.text) CONTAINS 'maturity'
-            OR toLower(c.text) CONTAINS '%ro'
-            OR toLower(c.text) CONTAINS ' toc '
-            OR toLower(c.text) CONTAINS '(toc)'
-            OR toLower(c.text) CONTAINS 'toc:'
-            OR toLower(c.text) CONTAINS ' vro'
-            OR toLower(c.text) CONTAINS 'vro '
-          )
-        RETURN c.text AS text, c.document AS document, c.page AS page
-        ORDER BY toInteger(c.page)
-        """,
-        params={"doc": document},
-    )
-    return _deduplicate([_make_doc(r) for r in rows])
+@st.cache_data(show_spinner="Indexing geochemical chunks…", ttl=300)
+def _get_geochem_chunks(document: str):
+    _, repo, _ = _load_resources()
+    return repo.find_geochem_chunks_for_document(document)
 
 
-@st.cache_data(show_spinner="Indexing structural TOC...", ttl=300)
-def load_toc_chunks_for(document: str):
-    graph, _, _ = load_resources()
-    rows = graph.query(
-        """
-        MATCH (c:Chunk)
-        WHERE c.document = $doc
-          AND (
-            toLower(c.text) CONTAINS ' toc'
-          )
-        RETURN c.text AS text, c.document AS document, c.page AS page
-        """,
-        params={"doc": document},
-    )
-    return _deduplicate([_make_doc(r) for r in rows])
-
-
-def answer_for_document(question: str, document: str) -> str:
-    """Answer a question scoped to a single document."""
-    graph, _, llm = load_resources()
-    toc_chunks = load_toc_chunks_for(document)
-    geochem_chunks = load_geochem_chunks_for(document)
-
-    clean_question = re.sub(r"[^\w\s]", " ", question.lower())
-    geochem_terms = (
-        ["organic carbon", "vitrinite", "maturity", "toc", "vro"]
-        if _GEOCHEM_RE.search(question)
-        else []
-    )
-    rows = graph.query(
-        """
-        MATCH (c:Chunk)
-        WHERE c.document = $doc
-          AND (
-            any(word IN split($q, ' ') WHERE size(word) > 2 AND toLower(c.text) CONTAINS word)
-            OR any(term IN $terms WHERE toLower(c.text) CONTAINS term)
-          )
-        RETURN c.text AS text, c.document AS document, c.page AS page
-        ORDER BY toInteger(c.page)
-        LIMIT 30
-        """,
-        params={"doc": document, "q": clean_question, "terms": geochem_terms},
-    )
-    relevant_chunks = [_make_doc(r) for r in rows]
-
-    def _fmt(label, docs):
-        parts = []
-        for i, doc in enumerate(docs, 1):
-            src = doc.metadata.get("document", "unknown")
-            pg = doc.metadata.get("page", "?")
-            parts.append(f"[{label}{i} | {src} | p.{pg}]\n{doc.page_content}")
-        return "\n\n".join(parts)
-
-    context = (
-        f"DOCUMENTS IN KNOWLEDGE BASE:\n  - {document}\n\n"
-        f"=== TOC CHUNKS (structural table of contents) ===\n\n{_fmt('T', toc_chunks)}\n\n"
-    )
-    if _GEOCHEM_RE.search(question) and geochem_chunks:
-        context += f"=== GEOCHEMICAL CHUNKS (TOC %, VRo, vitrinite) ===\n\n{_fmt('G', geochem_chunks)}\n\n"
-    if relevant_chunks:
-        context += f"=== RELEVANT CONTENT CHUNKS ===\n\n{_fmt('C', relevant_chunks)}"
-
-    response = llm.invoke([
-        {"role": "system", "content": SYSTEM_PROMPT},
-        {"role": "user", "content": f"Question: {question}\n\n{context}"},
-    ])
-    return response.content
+def _answer_for_document(question: str, document: str) -> str:
+    settings, repo, llm = _load_resources()
+    return answer_question(question, repo, llm, document=document)
 
 
 # ---------------------------------------------------------------------------
@@ -175,15 +71,16 @@ st.title("Geological PDF Explorer")
 # Sidebar — document selector
 with st.sidebar:
     st.header("Select article")
-    documents = load_documents()
+    documents = _get_documents()
     if not documents:
-        st.warning("No documents found in Neo4j. Upload a PDF below or run `uv run main.py`.")
+        st.warning("No documents found in Neo4j. Upload a PDF below or run `toc-ingest`.")
 
     selected_doc = st.selectbox("Article", documents, index=0) if documents else None
 
+    settings, _, _ = _load_resources()
     st.divider()
-    st.caption(f"**Model:** {CHAT_MODEL}")
-    st.caption(f"**Embeddings:** {EMBEDDING_MODEL}")
+    st.caption(f"**Model:** {settings.chat_model}")
+    st.caption(f"**Embeddings:** {settings.embedding_model}")
 
     if st.button("Clear chat", use_container_width=True):
         st.session_state.messages = []
@@ -201,7 +98,8 @@ with st.sidebar:
         label_visibility="collapsed",
     )
     if uploaded_files:
-        already = get_ingested_documents(NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD)
+        settings, repo, _ = _load_resources()
+        already = repo.get_ingested_documents()
         new_files = [f for f in uploaded_files if f.name not in already]
         skipped = [f.name for f in uploaded_files if f.name in already]
         if skipped:
@@ -209,13 +107,62 @@ with st.sidebar:
         if new_files:
             progress = st.progress(0, text="Ingesting…")
             for i, uploaded_file in enumerate(new_files):
-                dest = ASSETS_DIR / uploaded_file.name
+                dest = settings.assets_dir / uploaded_file.name
                 dest.write_bytes(uploaded_file.getvalue())
-                docs = load_and_split(dest)
-                add_to_neo4j(NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD, docs)
-                progress.progress((i + 1) / len(new_files), text=f"Ingested {uploaded_file.name}")
+                ingest_pdf(dest, repo, settings)
+                progress.progress(
+                    (i + 1) / len(new_files),
+                    text=f"Ingested {uploaded_file.name}",
+                )
             st.success(f"Ingested {len(new_files)} new PDF(s).")
-            load_documents.clear()
+            _get_documents.clear()
+            st.rerun()
+
+    # ------------------------------------------------------------------
+    # Run document_processor.py
+    # ------------------------------------------------------------------
+    st.divider()
+    st.subheader("Process assets folder")
+    st.caption("Drops all existing chunks and re-ingests every PDF in the assets directory.")
+    if st.button("Run document processor", use_container_width=True):
+        _settings, _repo, _ = _load_resources()
+        with st.spinner("Dropping existing chunks…"):
+            _repo.drop_all_chunks()
+        pdfs = sorted(_settings.assets_dir.glob("*.pdf"))
+        if not pdfs:
+            st.warning(f"No PDFs found in {_settings.assets_dir}.")
+        else:
+            progress = st.progress(0, text="Ingesting…")
+            for i, pdf_path in enumerate(pdfs):
+                with st.spinner(f"Ingesting {pdf_path.name}…"):
+                    ingest_pdf(pdf_path, _repo, _settings)
+                progress.progress(
+                    (i + 1) / len(pdfs),
+                    text=f"Ingested {pdf_path.name}",
+                )
+            st.success(f"Re-ingested {len(pdfs)} PDF(s).")
+        _get_documents.clear()
+        _get_geochem_chunks.clear()
+
+    # ------------------------------------------------------------------
+    # Erase PDFs
+    # ------------------------------------------------------------------
+    st.divider()
+    st.subheader("Erase PDFs")
+    st.caption("Deletes all PDF files from the assets directory and drops their chunks from Neo4j.")
+    if st.button("Erase all PDFs", use_container_width=True, type="primary"):
+        _settings, _repo, _ = _load_resources()
+        pdfs = sorted(_settings.assets_dir.glob("*.pdf"))
+        if not pdfs:
+            st.warning("No PDFs found in assets directory.")
+        else:
+            with st.spinner("Dropping chunks from Neo4j…"):
+                _repo.drop_all_chunks()
+            for pdf_path in pdfs:
+                pdf_path.unlink()
+            st.success(f"Deleted {len(pdfs)} PDF(s) and cleared the index.")
+            _get_documents.clear()
+            _get_geochem_chunks.clear()
             st.rerun()
 
 # Initialise chat history
@@ -228,12 +175,10 @@ chat_col, geochem_col = st.columns([3, 2], gap="large")
 with chat_col:
     st.subheader(f"Chat — {selected_doc}", divider="gray")
 
-    # Render existing chat messages
     for msg in st.session_state.messages:
         with st.chat_message(msg["role"]):
             st.markdown(msg["content"])
 
-    # Input
     if prompt := st.chat_input("Ask a question about this article…"):
         st.session_state.messages.append({"role": "user", "content": prompt})
         with st.chat_message("user"):
@@ -241,14 +186,14 @@ with chat_col:
 
         with st.chat_message("assistant"):
             with st.spinner("Thinking…"):
-                answer = answer_for_document(prompt, selected_doc)
+                answer = _answer_for_document(prompt, selected_doc)
             st.markdown(answer)
 
         st.session_state.messages.append({"role": "assistant", "content": answer})
 
 with geochem_col:
     st.subheader("Geochemical chunks", divider="orange")
-    geochem_chunks = load_geochem_chunks_for(selected_doc)
+    geochem_chunks = _get_geochem_chunks(selected_doc) if selected_doc else []
 
     if not geochem_chunks:
         st.info("No geochemical data found for this article.")
@@ -257,7 +202,6 @@ with geochem_col:
         for chunk in geochem_chunks:
             pg = chunk.metadata.get("page", "?")
             with st.expander(f"Page {pg}", expanded=False):
-                # Highlight key terms in the chunk text
                 text = chunk.page_content
                 for term in [
                     "Total Organic Carbon", "total organic carbon",

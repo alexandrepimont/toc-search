@@ -1,13 +1,54 @@
-import os
+"""
+document_processor.py — backward-compatibility shim.
+
+The ingestion logic now lives in toc_search.ingestion.pipeline.
+This file re-exports the symbols that external scripts may import so that
+nothing breaks during the transition.
+"""
 from pathlib import Path
 
-from dotenv import load_dotenv
-from langchain_community.document_loaders import PyMuPDFLoader
-from langchain_ollama import OllamaEmbeddings
-from langchain_neo4j import Neo4jGraph, Neo4jVector
-from langchain_text_splitters import RecursiveCharacterTextSplitter
+from toc_search.config import Settings
+from toc_search.db.client import Neo4jClient
+from toc_search.db.repository import ChunkRepository
+from toc_search.ingestion.pipeline import load_and_split as _load_and_split
+import os
 
-load_dotenv()
+# Legacy constants (some callers imported these directly).
+CHUNK_SIZE = 1000
+CHUNK_OVERLAP = 200
+EMBEDDING_MODEL = "nomic-embed-text"
+OLLAMA_BASE_URL = "http://localhost:11434"
+ASSETS_DIR = Path(__file__).parent / "assets"
+
+
+def load_and_split(pdf_path: Path) -> list:
+    """Load a PDF and split it.  Reads chunk settings from environment."""
+    return _load_and_split(pdf_path, Settings.from_env())
+
+
+def get_ingested_documents(neo4j_url: str, username: str, password: str) -> set:
+    """Return document filenames already stored in Neo4j."""
+    import os
+    os.environ.setdefault("NEO4J_URI", neo4j_url)
+    os.environ.setdefault("NEO4J_USER", username)
+    os.environ.setdefault("NEO4J_PASSWORD", password)
+    settings = Settings(neo4j_uri=neo4j_url, neo4j_user=username, neo4j_password=password)
+    return ChunkRepository(Neo4jClient(settings)).get_ingested_documents()
+
+
+def add_to_neo4j(neo4j_url: str, username: str, password: str, docs: list) -> None:
+    """Add document chunks to the Neo4j vector index."""
+    settings = Settings(neo4j_uri=neo4j_url, neo4j_user=username, neo4j_password=password)
+    ChunkRepository(Neo4jClient(settings)).add_documents(docs)
+
+
+def store_in_neo4j(neo4j_url: str, username: str, password: str, docs: list) -> None:
+    """Wipe existing chunks and rebuild the index."""
+    settings = Settings(neo4j_uri=neo4j_url, neo4j_user=username, neo4j_password=password)
+    repo = ChunkRepository(Neo4jClient(settings))
+    repo.drop_all_chunks()
+    repo.add_documents(docs)
+
 
 CHUNK_SIZE = 1000
 CHUNK_OVERLAP = 200
@@ -45,7 +86,7 @@ def load_and_split(pdf_path: Path) -> list:
     return chunks
 
 
-def store_in_neo4j(neo4j_url: str, username: str, password: str, docs: list) -> Neo4jVector:
+def store_in_neo4j(neo4j_url: str, username: str, password: str, docs: list):
     """Store document chunks with embeddings in a Neo4j vector store, replacing any existing data."""
     graph = Neo4jGraph(url=neo4j_url, username=username, password=password)
 

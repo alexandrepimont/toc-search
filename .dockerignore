@@ -1,0 +1,39 @@
+# Python byte-code and caches
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Local secrets — never bake into the image
+.env
+
+# Git history
+.git/
+.gitignore
+
+# Editor / IDE
+.vscode/
+.idea/
+*.swp
+
+# Assets are mounted at runtime, not baked in
+assets/
+
+# Dev / CI artefacts
+*.egg-info/
+dist/
+build/
+.ruff_cache/
+
+# uv cache
+.uv/
+
+# Docs / tests (not needed at runtime)
+README.md
+test_*.py
+*.sh
