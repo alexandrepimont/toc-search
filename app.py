@@ -18,6 +18,7 @@ from toc_search import (
     answer_question,
     ingest_directory,
     ingest_pdf,
+    stream_answer,
 )
 
 load_dotenv()
@@ -54,6 +55,11 @@ def _get_geochem_chunks(document: str):
 def _answer_for_document(question: str, document: str) -> str:
     settings, repo, llm = _load_resources()
     return answer_question(question, repo, llm, document=document)
+
+
+def _stream_for_document(question: str, document: str):
+    settings, repo, llm = _load_resources()
+    return stream_answer(question, repo, llm, document=document)
 
 
 # ---------------------------------------------------------------------------
@@ -185,9 +191,7 @@ with chat_col:
             st.markdown(prompt)
 
         with st.chat_message("assistant"):
-            with st.spinner("Thinking…"):
-                answer = _answer_for_document(prompt, selected_doc)
-            st.markdown(answer)
+            answer = st.write_stream(_stream_for_document(prompt, selected_doc))
 
         st.session_state.messages.append({"role": "assistant", "content": answer})
 

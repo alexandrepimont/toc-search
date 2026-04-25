@@ -22,6 +22,7 @@ TOC_LINE: re.Pattern[str] = re.compile(
 )
 
 # ── Regex: geochemical question detector ─────────────────────────────────────
+# TOC = Total Organic Carbon in this domain.
 GEOCHEM_RE: re.Pattern[str] = re.compile(
     r"total\s+organic\s+carbon|\btoc\b|vitrinite|\bvro?\b|source\s+rock|geochemi",
     re.IGNORECASE,

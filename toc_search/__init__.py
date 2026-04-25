@@ -25,7 +25,7 @@ from .db.client import Neo4jClient
 from .db.repository import ChunkRepository
 from .ingestion.pipeline import ingest_directory, ingest_pdf, load_and_split
 from .prompts import GEOCHEM_RE, TOC_LINE, deduplicate, make_doc
-from .search.engine import answer_question
+from .search.engine import answer_question, stream_answer
 
 __all__ = [
     # Configuration
@@ -39,6 +39,7 @@ __all__ = [
     "ingest_directory",
     # Search / QA
     "answer_question",
+    "stream_answer",
     # Shared utilities
     "make_doc",
     "deduplicate",

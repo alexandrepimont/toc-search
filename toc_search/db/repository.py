@@ -97,16 +97,31 @@ class ChunkRepository:
 
     def find_toc_chunks_for_document(self, document: str) -> list[Document]:
         """Find TOC-like chunks scoped to a single document."""
-        rows = self._client.graph.query(
+        kw_rows = self._client.graph.query(
             """
             MATCH (c:Chunk)
             WHERE c.document = $doc
-              AND toLower(c.text) CONTAINS ' toc'
+              AND (
+                toLower(c.text) CONTAINS 'table of contents'
+                OR toLower(c.text) CONTAINS 'contents'
+                OR c.text =~ '(?s).*\\d+[\\.]\\d*\\s+\\w.*'
+              )
             RETURN c.text AS text, c.document AS document, c.page AS page
             """,
             params={"doc": document},
         )
-        return deduplicate([make_doc(r) for r in rows])
+        chunks: list[Document] = [make_doc(r) for r in kw_rows]
+
+        vec_chunks = self._client.vector_store.similarity_search(
+            f"table of contents sections chapters headings page numbers {document}",
+            k=self._client._settings.top_k_vector,
+        )
+        doc_vec = [c for c in vec_chunks if c.metadata.get("document") == document]
+        chunks.extend(doc_vec)
+
+        all_chunks = deduplicate(chunks)
+        toc_like = [c for c in all_chunks if TOC_LINE.search(c.page_content)]
+        return toc_like if toc_like else all_chunks
 
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     # Geochemical retrieval
