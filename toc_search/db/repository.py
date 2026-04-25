@@ -203,7 +203,7 @@ class ChunkRepository:
     ) -> list[Document]:
         """Find chunks most relevant to *question* using vector similarity search."""
         top_k = self._client._settings.top_k_vector
-        chunks = self._client.vector_store.similarity_search(question, k=top_k)
-        if document:
-            chunks = [c for c in chunks if c.metadata.get("document") == document]
-        return chunks
+        filter_dict = {"document": document} if document else None
+        return self._client.vector_store.similarity_search(
+            question, k=top_k, filter=filter_dict
+        )
