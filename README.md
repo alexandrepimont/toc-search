@@ -1,6 +1,6 @@
 ﻿# toc-search
 
-Geological PDF knowledge-base: ingest, search, and chat over **Table of Contents** and **geochemical data** (TOC %, VRo) stored in Neo4j.
+Geological PDF knowledge-base: ingest, search, and chat over **Total Organic Carbon (TOC %)** and **Vitrinite Reflectance (VRo)** data stored in Neo4j.
 
 ---
 
@@ -16,7 +16,7 @@ toc_search/              ← importable Python package
   ingestion/
     pipeline.py          ← load_and_split / ingest_pdf / ingest_directory
   search/
-    engine.py            ← answer_question  (no direct DB access)
+    engine.py            ← answer_question / stream_answer
   cli/
     ingest.py            ← toc-ingest  entry point
     chat.py              ← toc-chat    entry point
@@ -32,79 +32,141 @@ No Cypher appears anywhere else in the codebase.
 
 ## Prerequisites
 
-| Tool | Version | Install |
+Install these before doing anything else:
+
+| Tool | Purpose | Install |
 |------|---------|---------|
-| Python | 3.12 | <https://python.org> |
-| [uv](https://docs.astral.sh/uv/) | latest | `pip install uv` |
-| [Docker](https://docs.docker.com/get-docker/) | latest | platform installer |
-| [Ollama](https://ollama.com) | latest | <https://ollama.com/download> |
+| [Python 3.12](https://python.org) | Run the app locally | python.org |
+| [uv](https://docs.astral.sh/uv/) | Python dependency manager | `pip install uv` |
+| [Docker Desktop](https://docs.docker.com/get-docker/) | Runs Neo4j | docker.com |
+| [Ollama](https://ollama.com/download) | Runs the LLM and embedding models | ollama.com |
 
 ---
 
-## Quick start
+## First-time setup (run once)
 
-### 1. Clone and configure
+### Step 1 — Configure environment
 
-```bash
-git clone https://github.com/your-org/toc-search.git
-cd toc-search
-
-cp .env.example .env
-# edit .env — set NEO4J_PASSWORD and choose your Ollama models
+```bat
+copy .env.example .env
 ```
 
-### 2. Start Neo4j
+The defaults in `.env` work out of the box for local development. Only change them if you need a different password or model.
 
-```bash
-docker compose up -d neo4j
-# browser UI → http://localhost:7474  (neo4j / password)
-```
+### Step 2 — Install Python dependencies
 
-### 3. Install Python dependencies
-
-```bash
+```bat
 uv sync
 ```
 
-### 4. Pull Ollama models
+### Step 3 — Pull Ollama models
 
-```bash
-ollama pull nomic-embed-text   # embeddings
-ollama pull {model}         # chat (or any model you prefer)
+Make sure Ollama is installed, then run:
+
+```bat
+setup-ollama.bat
 ```
 
-### 5. Drop PDFs and ingest
+This script:
+1. Starts the Ollama service if it isn't already running
+2. Reads `EMBEDDING_MODEL` and `CHAT_MODEL` from `.env`
+3. Pulls both models (downloads ~5 GB on first run — this takes time)
 
-```bash
-# Copy your PDF articles into the assets/ directory, then:
+> Re-run `setup-ollama.bat` any time you change the model names in `.env`.
+
+### Step 4 — Add PDF articles
+
+Copy your geological PDF files into the `assets/` folder:
+
+```
+assets/
+  my-article.pdf
+  another-paper.pdf
+```
+
+---
+
+## Daily use — starting the app
+
+```bat
+start.bat
+```
+
+This script:
+1. Checks Docker Desktop is running
+2. Starts the Neo4j container (waits until healthy)
+3. Opens Streamlit at <http://localhost:8501>
+
+On **first run** Neo4j downloads the APOC plugin (~1–3 min). Subsequent starts are fast.
+
+Once the UI is open, use the **Upload articles** panel in the sidebar to ingest your PDFs into Neo4j, then start chatting.
+
+---
+
+## Scripts reference
+
+| Script | When to run | What it does |
+|--------|-------------|--------------|
+| `setup-ollama.bat` | Once, and after changing models | Starts Ollama, pulls models from `.env` |
+| `start.bat` | Every time | Starts Neo4j + Streamlit UI |
+
+---
+
+## CLI usage (advanced)
+
+After `uv sync`:
+
+```bat
+REM Ingest PDFs from assets/ into Neo4j
 uv run -m toc_search.cli.ingest
 
-# or, after `pip install -e .`:
-toc-ingest
-```
-
-### 6. Chat or launch the UI
-
-```bash
-# Interactive REPL
+REM Interactive chat REPL
 uv run -m toc_search.cli.chat
 
-# Single question
+REM Single question, then exit
 uv run -m toc_search.cli.chat "What is the TOC of the Akimeugah Formation?"
-
-# Streamlit UI
-uv run streamlit run app.py
 ```
+
+---
+
+## Containerised deployment (app + Neo4j in Docker)
+
+Both services run inside Docker. Ollama still runs on the host. Run `setup-ollama.bat` first.
+
+```bat
+REM First run — builds the image (takes a few minutes)
+docker compose --profile app up -d --build
+
+REM Subsequent starts
+docker compose --profile app up -d
+```
+
+- Streamlit UI → <http://localhost:8501>
+- Neo4j browser → <http://localhost:7474>
+
+The `assets/` folder is bind-mounted into the container — drop PDFs there on the host.
+
+**Connecting to the Neo4j browser:**  
+Change the default Connect URL to `bolt://localhost:7687` (the browser defaults to a cloud Aura URL).  
+Username: `neo4j` / Password: the value of `NEO4J_PASSWORD` in `.env`.
+
+**Troubleshooting:**
+
+| Symptom | Fix |
+|---------|-----|
+| `Connection to instance failed` in Neo4j browser | Set Connect URL to `bolt://localhost:7687` |
+| App stuck "connecting" | Neo4j still starting — run `docker compose logs -f neo4j` and wait for `Remote interface available` |
+| Auth error / password rejected | Stale volume: `docker compose down -v` then restart (re-ingest PDFs after) |
+| `No PDFs found in /app/assets` | Drop PDFs into the local `assets/` folder |
+| Ollama unreachable | Run `setup-ollama.bat`; `OLLAMA_BASE_URL` is auto-set to `host.docker.internal:11434` in Compose |
 
 ---
 
 ## Environment variables
 
-Copy `.env.example` → `.env` and adjust as needed.
-
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
-| `NEO4J_URI` | yes | — | Bolt URI, e.g. `bolt://localhost:7687` |
+| `NEO4J_URI` | yes | — | `bolt://localhost:7687` for local dev |
 | `NEO4J_USER` | yes | — | Neo4j username |
 | `NEO4J_PASSWORD` | yes | — | Neo4j password |
 | `OLLAMA_BASE_URL` | | `http://localhost:11434` | Ollama server URL |
@@ -118,74 +180,9 @@ Copy `.env.example` → `.env` and adjust as needed.
 
 ---
 
-## Using the package programmatically
-
-```python
-from dotenv import load_dotenv
-from langchain_ollama import ChatOllama
-from toc_search import Settings, Neo4jClient, ChunkRepository, answer_question
-
-load_dotenv()
-settings = Settings.from_env()
-repo     = ChunkRepository(Neo4jClient(settings))
-llm      = ChatOllama(model=settings.chat_model, base_url=settings.ollama_base_url)
-
-reply = answer_question(
-    "What is the vitrinite reflectance of the Akimeugah Basin?",
-    repo,
-    llm,
-)
-print(reply)
-```
-
-Ingest from a custom directory:
-
-```python
-from pathlib import Path
-from toc_search import Settings, Neo4jClient, ChunkRepository, ingest_directory
-
-settings = Settings.from_env()
-repo     = ChunkRepository(Neo4jClient(settings))
-ingested = ingest_directory(Path("/data/reports"), repo, settings)
-print(f"Ingested: {ingested}")
-```
-
----
-
-## Entry points (after `pip install -e .`)
-
-| Command | Description |
-|---------|-------------|
-| `toc-ingest` | Ingest new PDFs from `ASSETS_DIR` |
-| `toc-chat` | Interactive REPL |
-| `toc-chat "<question>"` | Single question, then exit |
-
----
-
-## Scaling guide
-
-| Stage | Neo4j | Ollama | Notes |
-|-------|-------|--------|-------|
-| **Local dev** | `docker compose up neo4j` | `ollama serve` | `.env` defaults work |
-| **Sharing / team** | Docker Compose on a shared VM | Shared Ollama server | Point `OLLAMA_BASE_URL` to the server |
-| **Open-source / CI** | Neo4j Aura Free tier | GitHub-hosted runner with Ollama | Use Aura connection string in `NEO4J_URI` |
-| **Production** | Neo4j Aura Enterprise / self-hosted cluster | GPU server or cloud inference | Tune `CHUNK_SIZE`, `TOP_K_VECTOR`; add auth |
-
-### Containerised deployment (app + Neo4j together)
-
-```bash
-# Build the app image and start both services
-docker compose --profile app up --build
-# Streamlit → http://localhost:8501
-```
-
-> **Note:** create a `Dockerfile` that runs `streamlit run app.py` to enable the `app` profile.
-
----
-
 ## Development
 
-```bash
+```bat
 uv sync --extra dev
 uv run pytest test_chunks.py -v
 uv run ruff check .
@@ -197,8 +194,7 @@ uv run ruff check .
 
 ```
 .
-├── toc_search/              ← Python package (pip install -e .)
-│   ├── __init__.py
+├── toc_search/              ← Python package
 │   ├── config.py
 │   ├── prompts.py
 │   ├── db/
@@ -216,8 +212,10 @@ uv run ruff check .
 ├── assets/                  ← PDF articles (git-ignored)
 ├── .env.example             ← copy to .env and fill in values
 ├── .env                     ← local secrets (git-ignored)
+├── setup-ollama.bat         ← one-time: start Ollama + pull models
+├── start.bat                ← daily: start Neo4j + Streamlit
 ├── docker-compose.yml
+├── Dockerfile               ← for containerised deployment only
 ├── pyproject.toml
 └── README.md
 ```
-
