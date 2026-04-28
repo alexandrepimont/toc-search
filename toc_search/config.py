@@ -48,7 +48,7 @@ class Settings:
         default_factory=lambda: _optional("EMBEDDING_MODEL", "nomic-embed-text")
     )
     chat_model: str = field(
-        default_factory=lambda: _optional("CHAT_MODEL", "gemma4:e4b")
+        default_factory=lambda: _optional("CHAT_MODEL", "llama3:8b")
     )
 
     # ── Chunking ─────────────────────────────────────────────────────────
