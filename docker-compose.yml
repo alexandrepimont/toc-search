@@ -17,9 +17,10 @@ services:
       - neo4j_data:/data
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:7474 || exit 1"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 60s
 
   # ── Streamlit app (optional — for containerised deployments) ────────────────
   # Spin up with:  docker compose --profile app up
@@ -33,11 +34,10 @@ services:
     env_file:
       - .env
     environment:
-      # Override Neo4j URI — use the Compose service name, not localhost
       NEO4J_URI: "bolt://neo4j:7687"
-      # Ollama runs on the host; Docker Desktop exposes the host via this DNS name.
-      # If you run Ollama inside a container too, change this to that service name.
       OLLAMA_BASE_URL: "http://host.docker.internal:11434"
+    volumes:
+      - ./assets:/app/assets
     depends_on:
       neo4j:
         condition: service_healthy
